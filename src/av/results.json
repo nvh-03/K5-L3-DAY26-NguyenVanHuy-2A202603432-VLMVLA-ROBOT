@@ -1,0 +1,39 @@
+{
+ "lab": "day26-av",
+ "mssv": "2A202603432",
+ "code": "CS11",
+ "seeds": {
+  "tuning": [
+   642402081,
+   398861661,
+   1539038150,
+   1100896792,
+   723058208
+  ],
+  "eval": [
+   1141876548,
+   165502014,
+   251333469,
+   1011954286,
+   1239327505
+  ]
+ },
+ "predictions": {
+  "A": {
+   "text": "Khi bật guard và hạ tau từ inf xuống 0.2, takeover/lần sẽ tăng còn va chạm giảm vì cổng tau bắt được lỗi unsure (các mẫu bất đồng), nhưng vẫn bỏ sót lỗi confident do mọi mẫu cùng đồng thuận sai và phải nhờ guard xử lý.",
+   "time": "2026-12-12T12:53:37+07:00"
+  },
+  "B": {
+   "text": "Khi tắt cổng tau, lane_ttc3 là guard tốt nhất vì vừa chặn sai làn, xe chiếm làn và xe chậm phía trước để giảm va chạm, còn ngưỡng lớn như lane_ttc4.5 dễ báo động giả và làm tăng takeover/lần không cần thiết.",
+   "time": "2026-12-12T12:53:38+07:00"
+  },
+  "C": {
+   "text": "Với ngưỡng tuổi 1.5 s, cổng tuổi bắt đầu làm thay đổi kết quả từ độ trễ 1.0 s (khi kế hoạch đang chạy bị quá hạn lúc chờ đề xuất mới), và ở 2.0 s mọi đề xuất đều quá hạn nên thời gian người lái tăng vọt gần toàn bộ lượt.",
+   "time": "2026-12-12T12:53:38+07:00"
+  },
+  "E": {
+   "text": "Sau takeover ép 2 s nhất là lúc đường bận, resume có số reject sau trả quyền và takeover/lần cao hơn replan vì dùng lại kế hoạch cũ đã stale và lạc hậu với xe cắt làn, còn replan hỏi lại hệ 2 nên ổn định hơn dù tốn thêm thời gian chờ.",
+   "time": "2026-12-12T12:53:39+07:00"
+  }
+ }
+}
