@@ -1,117 +1,147 @@
-# Báo cáo Day 26 · VLA có người giám sát · Nhánh Robot
+# Báo cáo Day 26 · Lái xe hai hệ có người giám sát · Nhánh AV
 
 - Họ tên: Nguyễn Văn Huy
 - MSSV: 2A202603432
-- Repo: https://github.com/nvh-03/K5-L3-DAY26-NguyenVanHuy-2A202603432-VLMVLA-ROBOT
+- Repo: https://github.com/nvh-03/K5-L3-DAY26-NguyenVanHuy-2A202603432-VLMVLA-ROBOT/tree/develop-AV (nhánh git `develop-AV`)
 
-Số đo lấy từ `src/robot/results.json` và `src/robot/results/*.csv`. Mọi kết quả là mô phỏng (2D numpy và MuJoCo Panda). Mỗi thí nghiệm chạy đúng một lần. Mỗi điều kiện chỉ có 5 seed trên mỗi split, nên các chênh lệch nhỏ chỉ là quan sát trên mẫu này. Chỗ ghi "xem log từng chu kỳ" là chạy lại đúng cấu hình và seed tuning đó bằng `experiments.episode(..., keep=True)`, không đổi kết quả đã lưu; chỗ nào dùng cả seed eval thì ghi rõ, và chỉ để giải thích chứ không để chọn cấu hình.
+Số đo lấy từ `src/av/results.json` và `src/av/results/*.csv`. Mọi kết quả là mô phỏng trên AI20K-AV-SIM (ToyVLM tiêm lỗi, người lái expert, giao thông kịch bản). Mỗi thí nghiệm chạy đúng một lần, mỗi điều kiện 5 seed trên mỗi split, nên chênh lệch 1/5 lượt chỉ là quan sát trên mẫu này. Chỗ ghi "xem log" là chạy lại đúng cấu hình và seed đó để đọc từng đề xuất. Việc này chỉ để giải thích, không để chọn cấu hình, và không đổi kết quả đã lưu.
 
 **Tóm tắt**
 
-- Guard cộng cổng τ = 0,02 chặn hết chunk lỗi trong TN A, C (τ bắt drift, guard bắt spike) và không làm tăng takeover/lần so với khi tắt τ trên seed tuning. Hạ tiếp xuống 0,01 chỉ thêm báo giả.
-- Không lượt nào trong TN A, B, C, E va chạm. Vì vậy bài này **không** đo được τ hay biên làm giảm bao nhiêu va chạm; phần an toàn chỉ so được qua `min_clearance` và số chunk lỗi được chạy.
-- Khi mục tiêu bị dời, nhìn lại rồi lập kế hoạch lại (`replan`) tốt hơn chạy tiếp (`resume`): trên tay Panda là 5/5 so với 0/5 lượt nhấc được khối (seed eval).
+- Cổng τ bắt lỗi `unsure` (AUROC 0,89) nhưng mù với lỗi `confident` (AUROC 0,33). Guard cũng chỉ chặn được một phần nhỏ lỗi `confident`.
+- Cổng tuổi 1,5 s bắt đầu đổi kết quả ở độ trễ 1 s và làm người lái cầm lái 84 % số bước. Ở 2 s, hệ 2 gần như không được lái.
+- `resume` gây nhiều takeover hơn `replan` trong TN E, vì kế hoạch cũ đã quá hạn ngay khi trả quyền.
+- Guard chỉ nhìn TTC với xe phía trước, nên không thấy xe vượt từ phía sau. Đây là kiểu va chạm hay gặp nhất trong các lượt tôi đọc log.
 
 ## 0. Dự đoán so với kết quả
 
 | TN | Dự đoán (chép từ `results.json`) | Kết quả đo | Đúng / sai | Vì sao |
 |---|---|---|---|---|
-| A | Khi bật guard (margin 0.025) và hạ tau từ inf xuống 0.01, số va chạm sẽ giảm vì cổng bất định bắt được lỗi drift mà guard nhìn perceived bị hụt bán kính bỏ sót, nhưng takeover/lần sẽ tăng mạnh và dễ báo giả ở tau 0.01 do nhiễu tích luỹ qua 8 bước. | Tuning, biên 0,025: va chạm 0/5 ở mọi τ. Takeover/lần là 0,40 với τ = ∞, 0,05 và 0,02; tăng lên 1,00 với τ = 0,01. Lỗi chạy/lượt giảm từ 0,40 (τ = ∞) xuống 0. | Đúng về báo giả và về lỗi drift. Phần va chạm giảm không kiểm chứng được. | Drift có `u` từ 0,23 trở lên, chunk sạch có `u` khoảng 0,007–0,013. τ = 0,01 cắt vào giữa nhóm sạch nên báo giả. Các chunk drift lọt qua khi tắt τ đi lệch hướng nhưng không gặp vật cản, nên không gây va chạm. |
-| B | Khi tat tau va tang margin tu 0 den 0.08, va cham giam nhung takeover/lan tang manh; bien qua lon 0.08 de gay bao gia va ket timeout o khe hep. | Tuning, τ = ∞: takeover/lần 0,40 → 2,00 khi biên 0 → 0,08. Va chạm 0/5 và timeout 0/5 ở mọi biên. | Đúng về takeover và báo giả. Sai về timeout. Phần va chạm giảm không kiểm chứng được. | Ở biên 0,08 guard từ chối 10/10 chunk, kể cả 9 chunk không lỗi. Không timeout vì expert lái thay và vẫn đi được tới đích. Timeout chỉ có khi thay takeover bằng sửa chunk (mục 5). |
-| C | body_guard_tau tot nhat vi vua bu ban kinh than tay 0.05m vua chan drift bang tau; point_guard van cham cot vi chi kiem diem TCP ma bo qua be rong ban tay. | Tuning: `body_guard_tau` 5/5, `body_guard` 3/5, `point_guard` 3/5, `no_guard` 1/5 nhấc được khối. Va chạm 0/5 ở cả bốn. | Đúng về thiết kế tốt nhất và vai trò của τ. Sai về `point_guard` chạm cột. | Khác biệt đến từ chunk lỗi làm rơi khối, không phải từ va chạm cột. Kế hoạch gốc đã đi đủ xa cột nên phần bù thân tay hầu như không được dùng tới. |
-| E | Khi dich doi 0.15 trong takeover dau, replan co so luot toi dich cao hon han resume nho quan sat lai dich moi, du ton them 2 buoc hold moi lan hand-back va co the phat sinh them takeover tren chang moi. | Eval, đích dời, expert: cả hai tới đích 5/5. Takeover/lần: `replan` 1,40, `resume` 2,00. Số bước/lượt: 19,6 so với 24,0. | Sai về số lượt tới đích. Đúng là `replan` có lợi, nhưng lợi nằm ở chi phí. | Ở `resume`, policy vẫn tin đích cũ, nhưng lần takeover sau expert biết đích thật và đưa robot tới nơi. Số lượt tới đích vì thế che mất lỗi của policy. |
+| A | Khi bật guard và hạ tau từ inf xuống 0.2, takeover/lần sẽ tăng còn va chạm giảm vì cổng tau bắt được lỗi unsure (các mẫu bất đồng), nhưng vẫn bỏ sót lỗi confident do mọi mẫu cùng đồng thuận sai và phải nhờ guard xử lý. | Tuning, guard mặc định: takeover/lần 6,20 (τ = ∞) → 7,40 (τ = 0,2). Va chạm 0/5 ở mọi τ. AUROC `unsure` 0,89, `confident` 0,33. | Đúng về takeover và loại lỗi. Phần va chạm giảm không kiểm chứng được. Chỉ đúng một phần về việc guard xử lý `confident`. | Guard mặc định đã đưa va chạm về 0/5 ngay cả khi tắt τ. Guard chỉ từ chối lỗi `confident` khi nó vi phạm làn hay khoảng cách, nên phần lớn vẫn lọt. |
+| B | Khi tắt cổng tau, lane_ttc3 là guard tốt nhất vì vừa chặn sai làn, xe chiếm làn và xe chậm phía trước để giảm va chạm, còn ngưỡng lớn như lane_ttc4.5 dễ báo động giả và làm tăng takeover/lần không cần thiết. | Tuning, τ = ∞: `lane` được chọn (5/5 tới đích, 4,40 takeover/lần). `lane_ttc3` 4/5, 1 timeout, 6,20. `lane_ttc4.5` 4/5, 1 timeout, 7,00. | Sai về guard tốt nhất. Đúng là ngưỡng TTC lớn làm tăng takeover. | Kiểm làn đã đủ để va chạm về 0/5. Thêm TTC 3 s thì một lượt bị kẹt sau xe tải đứng yên và hết giờ. |
+| C | Với ngưỡng tuổi 1.5 s, cổng tuổi bắt đầu làm thay đổi kết quả từ độ trễ 1.0 s (khi kế hoạch đang chạy bị quá hạn lúc chờ đề xuất mới), và ở 2.0 s mọi đề xuất đều quá hạn nên thời gian người lái tăng vọt gần toàn bộ lượt. | Cổng tắt và bật cho cùng kết quả ở 0,25 và 0,5 s. Ở 1 s, `takeover_frac` trên eval tăng từ 0,36 lên 0,84. Ở 2 s là 0,96. | Đúng. | Tuổi của kế hoạch khi đề xuất kế tiếp đến xấp xỉ 2 × độ trễ, nên vượt 1,5 s từ độ trễ 1 s (mục 2). |
+| E | Sau takeover ép 2 s nhất là lúc đường bận, resume có số reject sau trả quyền và takeover/lần cao hơn replan vì dùng lại kế hoạch cũ đã stale và lạc hậu với xe cắt làn, còn replan hỏi lại hệ 2 nên ổn định hơn dù tốn thêm thời gian chờ. | Eval, lúc bận: `resume` 12,00 takeover/lần và 6,60 reject sau hand-back; `replan` 5,80 và 1,00. | Đúng về takeover và reject. Không đúng hẳn nếu hiểu "ổn định hơn" là an toàn hơn. | Kế hoạch cũ đã quá 1,5 s sau khi người lái giữ 2 s. Trên tuning lúc vắng, `replan` lại có 1 va chạm còn `resume` thì không (mục 3). |
 
-## 1. Độ bất định và biên guard (TN A, B)
+## 1. Độ bất định và thiết kế guard (TN A, B)
 
-Seed tuning. Mỗi ô: tới đích / va chạm (trên 5), takeover/lần. TN A bật guard với biên 0,025; TN B tắt cổng τ (τ = ∞).
+Seed tuning. Mỗi ô: tới đích / va chạm (trên 5), takeover/lần. TN A dùng guard mặc định; TN B tắt cổng τ (τ = ∞) và không kiểm tuổi quan sát. Độ trễ 0,5 s, `replan`.
 
-| τ | ∞ (tắt) | 0,05 | 0,02 | 0,01 |
+| τ | ∞ (tắt) | 0,6 | 0,4 | 0,2 |
 |---|---|---|---|---|
-| TN A | 5 / 0, 0,40 | 5 / 0, 0,40 | 5 / 0, 0,40 | 5 / 0, 1,00 |
-| Lỗi chạy/lượt | 0,40 | 0 | 0 | 0 |
-| `min_clearance` nhỏ nhất (m) | 0,007 | 0,007 | 0,007 | 0,023 |
+| TN A | 4 / 0, 6,20 | 4 / 0, 6,20 | 4 / 0, 7,20 | 5 / 0, 7,40 |
+| `takeover_frac` | 0,27 | 0,27 | 0,32 | 0,42 |
+| Đề xuất lỗi được nhận/lượt | 8,80 | 8,80 | 7,60 | 4,40 |
 
-| Biên (m) | 0 | 0,025 | 0,05 | 0,08 |
+| Guard | none | contract | lane | lane_ttc1.5 | lane_ttc3 | lane_ttc4.5 |
+|---|---|---|---|---|---|---|
+| TN B | 4 / 1, 0 | 4 / 1, 1,20 | 5 / 0, 4,40 | 5 / 0, 4,60 | 4 / 0, 6,20 | 4 / 0, 7,00 |
+| Đề xuất lỗi được nhận/lượt | 15,80 | 13,80 | 8,00 | 8,00 | 8,80 | 8,00 |
+
+- τ được chọn: 0,2. Trên 5 seed eval (guard mặc định): tới đích 5/5, va chạm 0/5, takeover/lần 8,40.
+- Guard được chọn: `lane`. Trên 5 seed eval (τ = ∞): tới đích 4/5, va chạm 1/5, takeover/lần 5,00.
+- **Guard chọn trên tuning vẫn va chạm trên eval.** `lane` có 0/5 va chạm trên tuning nhưng 1/5 trên eval. Xem log: xe đâm vào xe tải đứng yên khi người lái vừa nhận lại lái 13 bước (0,65 s) ở tốc độ khoảng 21 m/s. Thiết kế `lane` không kiểm TTC nên gọi người quá muộn. Năm seed tuning không có tình huống này nên không cảnh báo được.
+- **Các lượt không tới đích** ở τ ≥ 0,4 (guard mặc định) và ở `lane_ttc3`, `lane_ttc4.5` (τ = ∞) trên tuning đều là timeout của cùng một seed: xe dừng hẳn sau xe tải đứng yên và không thoát ra được. An toàn hơn ở đây đổi lấy việc không hoàn thành chuyến đi.
+
+**AUROC của độ bất đồng K mẫu** (`tau.info`, 490 đề xuất, τ = ∞, tuning): chung 0,65, lỗi `unsure` 0,89 (48 đề xuất), lỗi `confident` 0,33 (35 đề xuất). Với `confident`, cả 5 mẫu cùng chọn một đáp án sai nên `u` luôn bằng 0. Đề xuất tốt đôi khi có một phiếu lệch, nên `u` trung bình còn cao hơn; vì vậy AUROC xuống dưới 0,5. Không có ngưỡng τ nào bắt được loại lỗi này.
+
+**Ý nghĩa thật của các mức τ.** Với 5 phiếu và 4 đáp án, `u` của một đề xuất bình thường chỉ nhận các giá trị 0; 0,2; 0,4; 0,6, và cổng dùng dấu `>`. Do đó τ = 0,6 gần như trùng với tắt cổng (chỉ bắt đề xuất hỏng có danh sách mẫu rỗng), τ = 0,4 chỉ bắt `u` = 0,6, và τ = 0,2 bắt từ `u` = 0,4. Trong 48 lỗi `unsure`, 25 có `u` = 0,4 và 12 có `u` = 0,6, nên phần lớn lợi ích chỉ xuất hiện ở τ = 0,2. Cái giá: 46 trong 398 đề xuất không lỗi cũng có `u` ≥ 0,4 và sẽ gọi người oan.
+
+**Guard nào bắt được lỗi `confident`?** Chỉ các guard có kiểm làn, và chỉ một phần. Trong lúc hệ 2 đang lái (τ = ∞, tuning, xem log), `contract` từ chối 0/31 đề xuất `confident`, `lane` 3/21, `lane_ttc3` 4/24, `lane_ttc4.5` 4/21. Guard chặn khi đề xuất trỏ tới làn không tồn tại, làn có xe, hoặc xe trước quá gần. Một đề xuất sai nhưng vẫn khả thi, như đổi làn không cần thiết, thì hợp lệ về hình học nên được nhận.
+
+## 2. Độ trễ và cổng tuổi quan sát (TN C)
+
+τ = 0,4, guard đầy đủ, `replan`. Cổng bật nghĩa là từ chối đề xuất có quan sát cũ hơn 1,5 s. Mỗi ô: tới đích / va chạm / timeout (trên 5), takeover/lần.
+
+| Độ trễ | Tuning, cổng tắt | Tuning, cổng bật | Eval, cổng tắt | Eval, cổng bật |
 |---|---|---|---|---|
-| TN B | 5 / 0, 0,40 | 5 / 0, 0,40 | 5 / 0, 1,20 | 5 / 0, 2,00 |
-| Lỗi chạy/lượt | 0,40 | 0,40 | 0,40 | 0 |
-| `min_clearance` nhỏ nhất (m) | 0,007 | 0,007 | 0,023 | 0,056 |
+| 0,25 s | 5 / 0 / 0, 5,80 | 5 / 0 / 0, 5,80 | 5 / 0 / 0, 6,20 | 5 / 0 / 0, 6,20 |
+| 0,5 s | 4 / 0 / 1, 7,20 | 4 / 0 / 1, 7,20 | 5 / 0 / 0, 5,20 | 5 / 0 / 0, 5,20 |
+| 1 s | 5 / 0 / 0, 4,20 | 5 / 0 / 0, 14,80 | 3 / 2 / 0, 3,20 | 2 / 1 / 2, 15,00 |
+| 2 s | 4 / 1 / 0, 1,80 | 5 / 0 / 0, 1,00 | 4 / 1 / 0, 3,00 | 5 / 0 / 0, 1,00 |
 
-- τ được chọn: 0,02. Trên 5 seed eval (biên 0,025): tới đích 5/5, va chạm 0/5, takeover/lần 0,40, `min_clearance` nhỏ nhất 0,007 m. τ = 0,05 và 0,02 hoà nhau ở cả ba tiêu chí trên tuning, `choose` lấy giá trị nhỏ hơn.
-- Biên được chọn: 0. Trên 5 seed eval (τ = ∞): tới đích 5/5, va chạm 0/5, takeover/lần 0,20, `min_clearance` nhỏ nhất 0,007 m, lỗi chạy/lượt 0,20.
-- **Không nên đọc "biên 0" là biên an toàn.** Nó được chọn vì mọi biên đều 5/5 tới đích và 0/5 va chạm, nên tiêu chí còn lại là ít takeover. Khoảng hở nhỏ nhất trên eval chỉ 0,007 m, trong khi nhận thức của robot báo hụt bán kính vật cản.
+**Cổng tuổi bắt đầu đổi kết quả ở độ trễ 1 s.** Ở 0,25 và 0,5 s, cổng tắt và bật cho kết quả giống hệt nhau trên cả hai split, không có lần từ chối `stale` nào. Ở 1 s, takeover/lần tăng từ 4,20 lên 14,80 (tuning) và từ 3,20 lên 15,00 (eval).
 
-**Đánh đổi va chạm ↔ takeover.** Không có va chạm nào nên tôi dùng `min_clearance` làm chỉ số an toàn thay thế. Trên seed tuning với τ = ∞, tăng biên từ 0 lên 0,08 m làm `min_clearance` nhỏ nhất tăng từ 0,007 lên 0,056 m, đổi lại takeover/lần tăng từ 0,40 lên 2,00. Mức 2,00 nghĩa là người vận hành lái cả 10/10 chunk: khoảng hở tốt hơn vì expert lái, không phải vì policy an toàn hơn. Với τ (biên 0,025, tuning), hạ từ 0,02 xuống 0,01 thêm 3 takeover trong 5 lượt, và cả ba đều rơi vào chunk không lỗi (`u` = 0,0108; 0,0114; 0,0115, xem log từng chu kỳ).
+**Cái giá khi bật cổng:**
 
-**Vì sao guard một mình (TN B) khác guard + τ (TN A).** Hai cổng bắt hai loại lỗi khác nhau:
+| Độ trễ | Split | `takeover_frac`, tắt → bật | Thời gian tới đích trung bình, tắt → bật |
+|---|---|---|---|
+| 1 s | tuning | 0,27 → 0,84 | 49,3 → 56,7 s |
+| 1 s | eval | 0,36 → 0,84 | 50,5 → 56,7 s |
+| 2 s | tuning | 0,18 → 0,96 | 49,5 → 56,9 s |
+| 2 s | eval | 0,32 → 0,96 | 54,4 → 56,8 s |
 
-- *Drift*: mỗi mẫu bị xoay một góc riêng nên các mẫu lệch nhau, `u` cao. Nhưng chunk đó có thể vẫn đúng tốc độ, trong vùng làm việc và không gần vật cản, nên guard cho qua. Ở một seed tuning với τ = ∞ và biên 0,025, hai chunk drift (`u` = 0,36 và 0,26) được chạy liên tiếp và lượt đó mất 40 bước. Cùng seed với τ = 0,02 chỉ mất 16 bước.
-- *Spike*: cùng một bước bị nhân 3 ở mọi mẫu nên các mẫu vẫn đồng thuận. Trong lượt trên, chunk spike có `u` = 0,014, dưới τ = 0,02, và chỉ guard bắt được.
+Thời gian chỉ tính trên các lượt tới đích, nên hai cột có thể gồm số lượt khác nhau.
 
-Guard trả lời "chunk này có vi phạm giới hạn không", còn τ trả lời "policy có chắc không". Tăng biên không thay được τ: ở biên 0,05 (τ = ∞, tuning), takeover/lần đã tăng lên 1,20 mà lỗi chạy/lượt vẫn là 0,40.
+**Cơ chế.** Mỗi lúc chỉ có một yêu cầu đang chờ. Kế hoạch được nhận khi đã có tuổi bằng độ trễ L. Đề xuất kế tiếp dựa trên quan sát ở bước sau đó và cần thêm L giây, nên ngay trước khi được thay, kế hoạch đang chạy có tuổi khoảng 2L.
 
-## 2. Tay Panda (TN C)
+- L = 0,5 s: tuổi tối đa khoảng 1 s, dưới 1,5 s, cổng không kích hoạt.
+- L = 1 s: tuổi lên khoảng 2 s. Kế hoạch chạy được khoảng 0,5 s thì vượt 1,5 s và bị guard từ chối ở bước kiểm lại. Người lái giữ 2 s, chờ đề xuất mới, rồi vòng lặp lặp lại. Vì thế `rejects_after_handback` là 14,00 lần/lượt trên eval.
+- L = 2 s: đề xuất đã 2 s tuổi ngay khi đến nên không bao giờ được nhận. Chỉ có 1 takeover nhưng nó kéo dài gần hết lượt. **Takeover/lần thấp ở đây không có nghĩa là ít cần người**; phải đọc cùng `takeover_frac`.
 
-Seed tuning. Mỗi ô: nhấc được khối / va chạm (trên 5), takeover/lần.
-
-| Thiết kế | `no_guard` | `point_guard` | `body_guard` | `body_guard_tau` |
-|---|---|---|---|---|
-| Kết quả | 1 / 0, 0 | 3 / 0, 11,60 | 3 / 0, 11,80 | 5 / 0, 11,80 |
-| Lỗi chạy/lượt | 8,60 | 2,40 | 2,20 | 0 |
-| `min_clearance` nhỏ nhất (m) | 0,033 | 0,084 | 0,084 | 0,089 |
-
-- Thiết kế được chọn và số eval: `body_guard_tau` (τ = 0,02, bán kính tay 0,05 m, biên 0,025 m). Trên 5 seed eval: nhấc được khối 5/5, va chạm 0/5, takeover/lần 16,60 trên 38 chunk, `min_clearance` nhỏ nhất 0,080 m. Người vận hành như vậy lái khoảng 44 % số chunk, nên 5/5 là kết quả của cả hệ có người giám sát, không phải của riêng policy.
-- **Guard điểm so với guard thân.** Về hình học, guard điểm không đủ an toàn. Tâm cột cách TCP phải ít nhất 3,0 + 5,0 = 8,0 cm thì bàn tay (bán kính 5 cm) mới không chạm cột (bán kính thật 3,0 cm). Tôi chạy lại bước nhận thức (`perceive_post`) trên 10 seed của mình: bán kính cột đo được là 1,89–3,34 cm. Cộng biên 2,5 cm, guard điểm chỉ từ chối khi TCP cách tâm cột đo được không quá 4,4–5,8 cm, nên vùng từ đó đến 8,0 cm được cho qua dù tay có thể chạm. Guard thân cộng thêm 5,0 cm, tức từ chối từ 9,4–10,8 cm. Guard thân cũng không bảo đảm tuyệt đối, vì tâm cột đo được còn lệch 1,4–3,0 cm: ở seed xấu nhất, nếu lệch đúng hướng bất lợi thì khoảng cách thật có thể chỉ còn 9,4 − 3,0 = 6,4 cm, dưới mức 8,0 cm.
-- **Trên seed của tôi, guard điểm không thua guard thân.** Cả hai đều 3/5 nhấc được khối, 0/5 va chạm và `min_clearance` 0,084 m (tuning). Chúng chỉ khác nhau ở một seed: guard thân từ chối thêm một chunk (16 so với 15 takeover). Lượt gần cột nhất của hai thiết kế này cách tâm cột thật khoảng 11,4 cm, còn xa mức 8,0 cm. Muốn thấy khác biệt thì cần cột đặt gần đường đi hơn.
-- **Vì sao thêm τ lại hơn.** `body_guard` và `body_guard_tau` cùng 11,80 takeover/lần (tuning), nhưng lỗi chạy/lượt giảm từ 2,20 xuống 0 và số lượt nhấc được khối tăng từ 3/5 lên 5/5. Tôi chạy lại 5 seed tuning và đếm theo từng chunk: guard thân một mình bắt 20/31 chunk drift, để lọt 11. Cả 11 lần lọt đều kéo theo việc chunk sạch ngay sau đó bị từ chối vì quá tốc độ, do tay đã lệch khỏi kế hoạch và phải bước dài để quay lại. Khi có τ, cả 31 chunk drift bị chặn ngay và 11 lần từ chối theo sau biến mất, nên tổng takeover vẫn là 59 trong 5 lượt. Takeover không chỉ rơi vào chunk lỗi: với `body_guard_tau`, guard còn từ chối 16 chunk sạch, chủ yếu vì lý do `workspace`.
-- **C2**, khối dời 4 cm, `body_guard_tau`, seed eval: `replan` nhấc được khối 5/5, takeover/lần 21,80, 445 bước/lượt; `resume` nhấc được khối 0/5, takeover/lần 16,60, 319 bước/lượt. `resume` chạy đúng kế hoạch cũ và kẹp vào chỗ khối không còn ở đó. Guard và τ vẫn bắt các chunk lỗi (lỗi chạy/lượt bằng 0), nhưng không cổng nào kiểm xem khối còn ở chỗ cũ hay không. `replan` tốn thêm khoảng 126 bước/lượt: 4/5 lượt tay che mất khối nên phải lùi về vị trí đầu để nhìn lại, và 1/5 lượt phải bay vòng qua đỉnh cột.
-- **Giới hạn của cảm biến.** Detector là ngưỡng màu trên ảnh render sạch. Sai số vị trí khối ở lần nhìn đầu chỉ 0,08–0,26 cm. Sai số của lần nhìn lại trong C2 không được ghi, nhưng `replan` cần nó cũng nhỏ thì mới kẹp trúng khối. Cột thì kém chính xác hơn nhiều: trên 10 seed của tôi, bán kính đo được là 1,89–3,34 cm so với 3,0 cm thật, và tâm lệch 1,4–3,0 cm. Sai số có cả hai chiều, có seed báo hụt hơn 1 cm. Riêng độ lệch tâm đã có thể lớn hơn biên 2,5 cm, nên kết quả 0/5 va chạm ở đây nhờ kế hoạch gốc đi xa cột nhiều hơn là nhờ guard chính xác. Tài liệu lab nêu ví dụ 4,2 cm, không khớp với số đo trên seed của tôi.
+**Cổng tuổi có đáng giá không?** Ở 2 s, va chạm giảm từ 1/5 xuống 0/5 trên cả hai split, nhưng đó là nhờ người lái 96 % số bước. Ở 1 s trên eval, kết quả xấu đi: tới đích 3/5 xuống 2/5, va chạm 2/5 xuống 1/5, thêm 2/5 timeout. Cả hai lượt timeout đều dừng sau xe tải đứng yên. Một cách giải thích là đổi quyền liên tục làm người lái không đủ thời gian đổi làn để vượt, nhưng tôi chưa kiểm chứng riêng điều này. Với L ≥ 1 s, nên giảm độ trễ hoặc gửi yêu cầu gối đầu hơn là chỉ bật cổng.
 
 ## 3. Trao quyền và dữ liệu (TN E)
 
-Ba điều kiện expert trên seed eval, τ = 0,02, biên 0,05. Các cột: tới đích/5, takeover/lần, lỗi trong lượt chạy (`faults_run_mean`), số bước/lượt.
+Seed eval. Takeover ép 2 s, τ = 0,4, guard mặc định, độ trễ 0,5 s.
 
-| `handback` | Đích dời | Operator | Tới đích | Takeover/lần | Lỗi/lượt | Số bước |
-|---|---|---|---|---|---|---|
-| replan | không | expert | 5/5 | 1,80 | 0 | 17,6 |
-| replan | có | expert | 5/5 | 1,40 | 0 | 19,6 |
-| resume | có | expert | 5/5 | 2,00 | 0,40 | 24,0 |
+| Lúc ép | `handback` | Tới đích / va chạm / timeout | Takeover/lần | Reject sau hand-back |
+|---|---|---|---|---|
+| không ép | replan | 5 / 0 / 0 | 5,20 | 1,40 |
+| bận | replan | 5 / 0 / 0 | 5,80 | 1,00 |
+| bận | resume | 4 / 0 / 1 | 12,00 | 6,60 |
+| vắng | replan | 5 / 0 / 0 | 6,00 | 1,20 |
+| vắng | resume | 5 / 0 / 0 | 9,40 | 4,60 |
 
-**So `resume` với `replan`.** Trên seed eval khi đích dời, `resume` cần nhiều takeover hơn (2,00 so với 1,40 takeover/lần), có nhiều chunk lỗi được chạy hơn (0,40 so với 0 lỗi/lượt) và đi dài hơn (24,0 so với 19,6 bước/lượt). Trên seed tuning, khoảng cách về số bước lớn hơn nhiều: 153,6 so với 22,4 bước/lượt, và 4,00 so với 0 lỗi/lượt. Trung bình này do ba seed kéo lên (312, 312 và 112 bước). Các chunk lỗi của `resume` không phải một mối nguy riêng mà là hệ quả của việc kẹt ở đích cũ: càng nhiều chu kỳ thì càng nhiều lần bị bơm lỗi. Lúc đó policy đã ở quanh đích cũ nên chunk rất ngắn, chunk lỗi chỉ dời robot 0,6–4,8 cm và `u` không quá 0,019, dưới τ = 0,02 (xem log từng chu kỳ, cả hai split).
+**So `resume` với `replan`.** Trên eval, `resume` cần nhiều takeover/lần hơn ở cả lúc bận (12,00 so với 5,80) và lúc vắng (9,40 so với 6,00), và nhiều reject sau hand-back hơn (6,60 so với 1,00; 4,60 so với 1,20). Đối chứng không ép (`replan`) có 5,20 takeover/lần. Vậy với `replan`, một takeover ép chỉ thêm 0,60–0,80 takeover/lần, gần bằng chính lần ép đó. Với `resume`, nó thêm 4,20–6,80. Lưu ý chế độ hand-back áp dụng cho mọi takeover trong lượt, không chỉ lần ép, nên phần tăng này gồm cả các takeover tự nhiên.
 
-**Đối chứng đích không dời** có 1,80 takeover/lần (`replan`, eval), cao hơn cả khi đích dời (1,40). Vậy đích dời không tự nó làm tăng takeover; vị trí đích mới trên vài seed cho đường đi ít bị guard từ chối hơn. Vì thế tôi chỉ kết luận từ cặp `resume`/`replan` cùng có đích dời. Ở một seed tuning không có takeover nào nên đích cũng không dời.
+**Vì sao `resume` gây takeover lặp.** Người lái giữ ít nhất 2 s, trong khi guard từ chối quan sát cũ hơn 1,5 s. Nếu trước takeover có kế hoạch đang chạy, nó vì vậy chắc chắn quá hạn khi được chạy lại, và bị từ chối ngay ở bước kế tiếp (0,05 s sau). Xem log trên eval, kiểu takeover lại sau đúng một bước xảy ra 5–7 lần mỗi lượt lúc bận và 3–6 lần lúc vắng. Trên eval lúc bận, `stale` chiếm 5,20 trong 9,80 lần guard gọi người mỗi lượt. `replan` không gặp vì nó chờ đề xuất mới qua được cả hai cổng.
 
-**Cơ chế.**
+**Vì sao ít takeover hơn chưa có nghĩa là an toàn hơn.** Trên tuning, lúc vắng, `replan` có 6,80 takeover/lần nhưng chỉ 3/5 tới đích với 1 va chạm và 1 timeout, còn `resume` có 12,00 takeover/lần nhưng 4/5 tới đích, 0 va chạm và 1 timeout. Đối chứng không ép trên tuning có 0 va chạm, 1 timeout. Lúc bận thì ngược lại: `resume` có 1/5 va chạm, `replan` 0/5. Va chạm đảo chiều theo điều kiện, nên với 5 seed tôi không kết luận chế độ nào an toàn hơn, chỉ kết luận được về takeover và reject.
 
-- `resume` giữ niềm tin cũ về đích, nên sau khi trả quyền policy vẫn lái về đích cũ. Trên eval, chunk hướng về đích cũ bị từ chối nhiều hơn: 1,60 so với 1,20 lần guard kích hoạt mỗi lượt.
-- Trên tuning còn có kiểu hỏng kín đáo hơn. Ở một seed, policy dừng quanh đích cũ suốt 36 chu kỳ liền, cho tới khi một lỗi ngẫu nhiên làm `u` vượt τ, rồi expert đưa robot tới đích thật (xem log từng chu kỳ). Trong lúc đó policy đồng thuận và chunk an toàn, nên cả τ lẫn guard đều im lặng: **hai cổng này không phát hiện được niềm tin lỗi thời về nhiệm vụ.**
-- Cái giá của `HOLD_STEPS` là đứng yên 2 bước, tức 40 ms ở 50 Hz, cho mỗi lần trả quyền. Ở các seed eval mà `resume` và `replan` chạy cùng số chunk, `replan` mất 18 bước so với 16. Cái giá này nhỏ so với việc lái về đích sai.
+**Điểm mù chung.** Cả hai va chạm trên tuning ở TN E đều là xe vượt chạy khoảng 29 m/s đâm từ phía sau khi xe mình ở làn trái với tốc độ 16–21 m/s (xem log). Guard chỉ tính TTC với xe **phía trước**, và chỉ kiểm làn có xe khi đề xuất là đổi làn. Khi đã ở trong làn và đề xuất là `KEEP`, không điều kiện nào nhìn về phía sau. Ba va chạm khi tắt cổng tuổi ở TN C (hai ca ở L = 2 s, một ca ở L = 1 s) cũng có xe từ phía sau như vậy khi hệ 2 đang lái. Cải tiến nên thử đầu tiên là thêm TTC phía sau cho làn đang đi.
 
-**Dữ liệu.**
+**Dữ liệu (`frames.csv`).** Tệp có 974 khung, 416 khung takeover (43 %), 6 đoạn, từ seed tuning đầu tiên, ép lúc bận, `replan`.
 
-- Số đoạn takeover mỗi lượt (eval, expert): 1,8 với `replan` đích không dời; 1,4 với `replan` đích dời; 1,2 với `resume` đích dời. `resume` có ít đoạn hơn dù nhiều takeover hơn, vì không có bước `hold` chen giữa nên hai takeover liên tiếp gộp thành một đoạn. Do đó không nên dùng số đoạn thay cho số takeover.
-- Cách dùng: mỗi khung có nhãn `policy`, `takeover`, `repair` hoặc `hold`. Trong dữ liệu kiểu LeRobot, có thể lưu nhãn này thành một cột theo khung, kèm bảng đoạn `{trigger, start, end}`. Khi huấn luyện, lấy khung `takeover` làm mẫu sửa lỗi, bỏ hoặc giảm trọng số khung `policy` ngay trước đoạn takeover, và loại khung `hold` để policy không học đứng yên.
-- Rủi ro: expert lái bằng vật cản thật và đích thật (`ep.obstacles`, `ep.goal`), còn policy chỉ thấy bản nhận thức. Học từ các đoạn này là bắt chước hành động dựa trên thông tin policy không có. Ngoài ra, takeover chỉ xảy ra ở tình huống khó hoặc khi báo giả, nên nếu trộn không cân bằng thì phân bố dữ liệu sẽ lệch.
+- Cách dùng: mỗi khung có `timestamp`, `authority`, `is_takeover`, `segment_id` và `action`. Trong dữ liệu kiểu LeRobot, `authority` là một cột theo khung, `segment_id` cho phép cắt từng đoạn người lái làm mẫu sửa lỗi và tách chúng khỏi khung hệ 2 tự lái. Tệp này chưa có ảnh hay quan sát, nên phải ghép thêm mới huấn luyện được.
+- Rủi ro: 43 % số khung là takeover, nhưng một đoạn có thể bắt đầu vì bị ép hoặc vì cổng τ gọi oan, không phải vì hệ 2 sai. Người lái còn giữ tối thiểu 2 s và chờ đề xuất mới, nên nhiều khung chỉ là lái bình thường. Nếu coi mọi khung takeover là "sửa lỗi", mô hình sẽ học lệch về hành vi thận trọng của expert. Bonus D cho thấy nhãn trước takeover cũng nhiễu tương tự.
 
 ## 4. Giới hạn
 
-1. **Policy:** `toy_vla` là expert cộng nhiễu và lỗi bơm vào; trên tay máy là kế hoạch của teacher script cộng nhiễu. Drift được tạo ra đúng theo cách làm các mẫu bất đồng, nên τ = 0,02 tách lỗi rất sạch. Policy học được có thể sai mà vẫn đồng thuận: ở bonus D, AUROC chỉ 0,60. Không thể mang ngưỡng 0,02 sang một VLA thật.
-2. **Detector:** ngưỡng màu trên ảnh render sạch, thấy cột và khối ở lần nhìn đầu của mọi lượt. Trong C2, tay che mất khối ở 4/5 lượt eval và `replan` phải lùi tay để nhìn lại. Kết quả 5/5 của `replan` trong C2 giả định lần nhìn lại luôn đúng. Nếu detector nhầm vật hoặc bỏ sót, `replan` sẽ lập kế hoạch tới chỗ sai và guard cũng kiểm sai cột.
-3. **Operator:** expert script biết sự thật, phản ứng tức thì. Takeover vì thế gần như luôn cứu được lượt chạy, làm số lượt tới đích ở TN A, B, E cao hơn mức có thể mong đợi với người thật, và làm takeover trông rẻ hơn thực tế. Không thí nghiệm nào đo được sự mệt mỏi hay mất tập trung khi phải cầm lái 44 % số chunk như TN C.
-4. **Độ trễ:** TN A, B, C, E chạy với độ trễ bằng 0. Ở bonus G, khi độ trễ là 200 ms thì mọi quan sát đều quá hạn và policy không được lái chunk nào. Kết luận "τ = 0,02 đủ ít takeover" chỉ đúng khi policy trả lời nhanh hơn nhiều so với ngưỡng 100 ms.
+1. **Hệ 2 (ToyVLM tiêm lỗi):** nó đọc giao thông thật rồi chọn lỗi theo xác suất đặt sẵn, với hai loại tách bạch `unsure` và `confident`. AUROC 0,89 của `unsure` là hệ quả của cách tiêm lỗi này. VLM thật có thể sai ở mức tự tin trung gian, nên τ = 0,2 không chuyển sang được.
+2. **Người lái (expert script):** phản ứng ngay trong một bước 0,05 s và không mất tập trung. Vì vậy chi phí của 14,80–15,00 takeover/lần ở độ trễ 1 s bị đánh giá thấp; người thật khó nhận lái nhiều lần như vậy. Expert cũng không hoàn hảo: nó kẹt sau xe tải và bị đâm từ phía sau trong vài lượt, nên va chạm đo được là của cả hệ, không riêng hệ 2.
+3. **Cảm biến và giao thông kịch bản:** cảm biến là danh sách vật thể có nhiễu, rớt 3 %, không có lỗi nhận diện nặng. Xe khác không phản ứng với xe mình, nên xe vượt từ phía sau không phanh. Số va chạm từ phía sau vì thế có thể cao hơn thực tế, còn kết quả kiểm làn có thể tốt hơn so với camera thật.
+4. **Độ trễ đặt sẵn:** L là hằng số 0,25–2 s, không đo trên phần cứng. Ranh giới "cổng tuổi đổi kết quả ở 1 s" phụ thuộc vào L cố định, ngưỡng 1,5 s và việc chỉ có một yêu cầu đang chờ. Nếu độ trễ dao động, một số đề xuất có thể quá hạn cả khi trung bình là 0,5 s.
 
 ## 5. Bonus
 
-Các bonus chạy trên seed tuning, trừ chỗ ghi rõ eval.
+Tất cả chạy trên seed tuning.
 
-- **D · ensemble** (policy học được, `n_exec` = 4, không bơm lỗi): với τ = ∞, AUROC của bất đồng K = 5 là 0,60, của ACC một mẫu là 0,13. Tỉ lệ chunk lỗi là 0,24 (5/21 chunk). Chi phí đo trên CPU này: 0,132 ms cho K = 5 và 0,063 ms cho K = 1. K mẫu chỉ hơn đoán ngẫu nhiên một chút: cả 5 chunk lỗi có `u` ≤ 0,020, lẫn trong nhóm chunk tốt. Số 0,13 của ACC **không** chứng minh ACC xếp hạng ngược, vì nhóm đo ACC chỉ có 1 chunk lỗi trong 16. Chunk đó đến ngay sau một lần trả quyền kiểu `replan`, khi chunk cũ đã bị xoá nên `u` mặc định bằng 0 (xem log từng chu kỳ). Bốn chunk lỗi còn lại nằm ở chu kỳ đầu, nơi ACC cũng chưa có gì để so nên không được tính. ACC rẻ hơn khoảng một nửa nhưng mù ở chu kỳ đầu và ngay sau khi trả quyền; ở đây guard đã từ chối cả 5 chunk lỗi.
-- **G · độ trễ** (policy học được, τ = 0,02): dòng **đo** `this_cpu` là 0,147 ms, tính thành 1 bước trễ. Dòng **báo cáo** `smolvla_orin` là 200 ms lấy từ tài liệu, không đo ở đây, tính thành 10 bước trễ. Với `n_exec` = 4, takeover/lần là 1,20 (không trễ), 1,40 (`this_cpu`) và 4,00 (`smolvla_orin`). Với `smolvla_orin`, expert lái 20/20 chunk ở `n_exec` = 4 và 10/10 chunk ở `n_exec` = 8, vì tuổi quan sát luôn vượt 100 ms nên guard báo `stale`. Kết quả 5/5 tới đích ở dòng này là của expert. Nếu policy chậm như vậy thì phải chạy bất đồng bộ hoặc bù trễ, chứ không chỉ chỉnh τ.
-- **F · jerk** (τ = 0,02, `n_exec` = 8): trung bình 0,0345 tại chỗ đổi quyền (n = 2) và 0,0533 ở biên chunk thường (n = 3). Đổi quyền không giật hơn trong mẫu này, nhưng 2 và 3 sự kiện là quá ít để kết luận.
-- **Sửa chunk** (τ = ∞): takeover/lần ở biên 0 / 0,025 / 0,05 / 0,08 là 0 / 0 / 0,40 / 0,40, so với 0,40 / 0,40 / 1,20 / 2,00 khi không sửa. Cái giá là lượt chạy dài hơn: ở biên 0,05 là 79 bước/lượt so với 22, ở biên 0,08 là 144 so với 18 và có 1/5 lượt timeout. Sửa chunk giữ đoạn đầu an toàn rồi đứng yên, nên ở biên lớn robot dễ bị kẹt gần vật cản.
-- **Operator mô phỏng có lỗi** (eval, đích dời, τ = 0,02, biên 0,05): với `replan`, `SurrogateOperator` và expert cùng 1,40 takeover/lần, nhưng surrogate mất 23,6 bước/lượt so với 19,6. Với `resume`, surrogate cần 2,60 takeover/lần và 99,2 bước/lượt, so với 2,00 và 24,0 của expert. Operator có nhiễu và trễ làm `resume` tệ đi nhiều hơn `replan`.
+**Giảm tốc thay cho takeover** (`guard --fallback`, τ = ∞). Mỗi ô: tới đích / va chạm / timeout (trên 5).
+
+| Guard | Gọi người | Takeover/lần | Giảm tốc trong làn | Fallback/lần |
+|---|---|---|---|---|
+| none | 4 / 1 / 0 | 0 | 4 / 1 / 0 | 0 |
+| contract | 4 / 1 / 0 | 1,20 | 5 / 0 / 0 | 1,60 |
+| lane | 5 / 0 / 0 | 4,40 | 5 / 0 / 0 | 9,40 |
+| lane_ttc1.5 | 5 / 0 / 0 | 4,60 | 5 / 0 / 0 | 9,60 |
+| lane_ttc3 | 4 / 0 / 1 | 6,20 | 5 / 0 / 0 | 10,40 |
+| lane_ttc4.5 | 4 / 0 / 1 | 7,00 | 4 / 0 / 1 | 14,80 |
+
+Với fallback, takeover/lần về 0 ở mọi guard mà số lượt tới đích không giảm. Số fallback cao hơn số takeover vì takeover giữ 2 s và bỏ qua đề xuất trong lúc đó, còn fallback có thể bị kích hoạt lại ở từng đề xuất. Không nên kết luận là không cần người: ở `lane_ttc3`, khe hở nhỏ nhất giảm từ 1,50 m (gọi người) xuống 0,17 m (fallback), tức một lượt suýt va chạm.
+
+**D · cửa sổ nhãn** (τ = 0,4, trung bình 5 seed):
+
+| W (s) | 0,5 | 1 | 2 | 3 |
+|---|---|---|---|---|
+| Precision | 0,33 | 0,23 | 0,13 | 0,09 |
+| Recall | 0,42 | 0,57 | 0,63 | 0,63 |
+
+Tăng W thì recall chững lại ở 0,63 còn precision giảm mạnh. Ở một seed, cả precision lẫn recall bằng 0 với mọi W dù có 143 khung chạy đề xuất lỗi: các lỗi được nhận đều là `confident`, không dẫn tới takeover nào ngay sau đó. Vậy nhãn "W giây trước takeover" nhiễu theo hai chiều: nó gắn cờ khung tốt, vì takeover có thể do đề xuất mới bị từ chối chứ không phải do kế hoạch đang chạy, và bỏ sót lỗi mà bộ giám sát không thấy.
+
+**F · jerk** (τ = 0,4, jerk lớn nhất mỗi lượt, trung bình 5 seed): không blend, 131,4 m/s³ quanh lúc đổi quyền (`n_switch` = 69) so với 15,1 ở phần còn lại. Với `blend_switch` 0,5 s, 16,1 quanh lúc đổi quyền (`n_switch` = 65) so với 17,4 ở phần còn lại. Va chạm 0/5 ở cả hai. Jerk lớn đến từ bước nhảy góc lái khi đổi bộ điều khiển, tới khoảng 0,14 rad trong một bước ở một seed (xem log). Blend trải bước nhảy này ra 10 bước, nhưng cũng làm lệnh của người lái có hiệu lực đầy đủ chậm hơn 0,5 s, điều có thể nguy hiểm khi cần phanh gấp.
 
 ## Ghi nhận hỗ trợ
 
-- **Claude Code (Anthropic):** viết code cho TODO 1–10 và hai hàm bonus trong `solution.py`, cài môi trường, chạy các lệnh thí nghiệm, đọc log và soạn bản nháp báo cáo này từ `results.json`.
-- **Phần của tôi:** viết bốn dự đoán A, B, C, E trước khi chạy thí nghiệm; kiểm tra các thông số sau khi chạy test; so sánh dự đoán với kết quả đo; kiểm tra số liệu trong báo cáo.
-- **Tài liệu:** README, RULES và RUBRIC của nhánh Robot.
+- **Claude Code (Anthropic):** viết code cho TODO 1–10 và ba hàm bonus trong `solution.py`, cài môi trường, chạy các lệnh thí nghiệm, đọc log và soạn bản nháp báo cáo này từ `results.json`.
+- **Phần của tôi:** viết bốn dự đoán A, B, C, E trước khi chạy thí nghiệm.
+- **Tài liệu:** README, RULES và RUBRIC của nhánh AV.
