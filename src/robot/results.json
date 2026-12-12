@@ -1,0 +1,39 @@
+{
+ "lab": "day26-robot",
+ "mssv": "2A202603432",
+ "code": "CS11",
+ "seeds": {
+  "tuning": [
+   17475323784285168212,
+   9654538611282839021,
+   5666922040577356961,
+   15344694439808843135,
+   9615412801735974943
+  ],
+  "eval": [
+   5886263507328908369,
+   8900783702914727167,
+   14779384049084740704,
+   12158149996895295593,
+   5753835966954155113
+  ]
+ },
+ "predictions": {
+  "A": {
+   "text": "Khi bật guard (margin 0.025) và hạ tau từ inf xuống 0.01, số va chạm sẽ giảm vì cổng bất định bắt được lỗi drift mà guard nhìn perceived bị hụt bán kính bỏ sót, nhưng takeover/lần sẽ tăng mạnh và dễ báo giả ở tau 0.01 do nhiễu tích luỹ qua 8 bước.",
+   "time": "2026-12-12T12:10:08+07:00"
+  },
+  "B": {
+   "text": "Khi tat tau va tang margin tu 0 den 0.08, va cham giam nhung takeover/lan tang manh; bien qua lon 0.08 de gay bao gia va ket timeout o khe hep.",
+   "time": "2026-12-12T12:11:43+07:00"
+  },
+  "C": {
+   "text": "body_guard_tau tot nhat vi vua bu ban kinh than tay 0.05m vua chan drift bang tau; point_guard van cham cot vi chi kiem diem TCP ma bo qua be rong ban tay.",
+   "time": "2026-12-12T12:11:43+07:00"
+  },
+  "E": {
+   "text": "Khi dich doi 0.15 trong takeover dau, replan co so luot toi dich cao hon han resume nho quan sat lai dich moi, du ton them 2 buoc hold moi lan hand-back va co the phat sinh them takeover tren chang moi.",
+   "time": "2026-12-12T12:11:44+07:00"
+  }
+ }
+}
